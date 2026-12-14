@@ -1,0 +1,29 @@
+# Runs the shared security checks on this repository's own workflows.
+name: Security checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 7 * * 1" # Mondays 07:23 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    with:
+      codeql-languages: '["actions"]'
+      # Nothing here has package dependencies to review.
+      dependency-review: false

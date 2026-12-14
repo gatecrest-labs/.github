@@ -1,0 +1,174 @@
+# Shared security checks for gatecrest-labs repositories.
+#
+# This is a reusable workflow (on: workflow_call). It does nothing by itself:
+# each repository runs it from a small caller workflow, for example
+#
+#   jobs:
+#     security:
+#       uses: gatecrest-labs/.github/.github/workflows/security.yml@main
+#       permissions:
+#         contents: read
+#         actions: read
+#         security-events: write
+#
+# Changing this one file changes the checks in every repository that calls it.
+# See docs/security-checks.md for what each check does and how to make the
+# checks blocking.
+
+name: Shared security checks
+
+on:
+  workflow_call:
+    inputs:
+      codeql-languages:
+        description: >-
+          JSON list of CodeQL languages to analyse, for example
+          '["python","javascript-typescript","actions"]'. Use '[]' to skip CodeQL.
+        type: string
+        default: '["python","javascript-typescript","actions"]'
+      secret-scan:
+        description: Run the gitleaks secret scan.
+        type: boolean
+        default: true
+      dependency-review:
+        description: Run dependency review on pull requests.
+        type: boolean
+        default: true
+      blocking:
+        description: >-
+          When false (the default), a leaked secret or a vulnerable new
+          dependency is reported as a warning and the job still passes. Set it
+          to true once the repository is clean to fail the check instead.
+        type: boolean
+        default: false
+
+# Each job asks only for what it needs.
+permissions: {}
+
+env:
+  GITLEAKS_VERSION: "8.30.1"
+  # sha256 of gitleaks_8.30.1_linux_x64.tar.gz from the gitleaks release's checksums file.
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    # Dependabot pull requests only change dependency versions, which dependency
+    # review covers, and their token cannot upload code scanning results.
+    if: inputs.codeql-languages != '[]' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(inputs.codeql-languages) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    if: inputs.secret-scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${tarball}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" version
+
+      # Pull requests: only the PR's own commits. Pushes: only the pushed
+      # commits. Scheduled and manual runs: the files as they are now, not the
+      # whole history. A repository's own .gitleaks.toml is used when present.
+      - name: Scan for secrets
+        id: scan
+        continue-on-error: ${{ !inputs.blocking }}
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          gl=("$RUNNER_TEMP/gitleaks" --no-banner --redact --verbose --exit-code 1)
+          zero=0000000000000000000000000000000000000000
+          if [ "$EVENT" = "pull_request" ] || [ "$EVENT" = "pull_request_target" ]; then
+            what="commits in this pull request"
+            "${gl[@]}" git . --log-opts="--no-merges ${PR_BASE}..${PR_HEAD}"
+          elif [ "$EVENT" = "push" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "$zero" ] \
+               && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            what="pushed commits"
+            "${gl[@]}" git . --log-opts="--no-merges ${PUSH_BEFORE}..${PUSH_AFTER}"
+          else
+            what="current files"
+            "${gl[@]}" dir .
+          fi
+          status=$?
+          {
+            echo "### Secret scan (gitleaks ${GITLEAKS_VERSION})"
+            echo
+            echo "Scanned: ${what}."
+            if [ "$status" -eq 0 ]; then
+              echo
+              echo "No secrets found."
+            else
+              echo
+              echo "**gitleaks reported possible secrets (values redacted).** See the step log for file and line."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=Possible secret found::gitleaks reported possible secrets in the ${what}. Values are redacted; see the step log."
+          fi
+          exit "$status"
+
+  dependency-review:
+    name: Dependency review
+    if: inputs.dependency-review && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Review dependency changes
+        id: review
+        # Also lets the check pass while the repository's dependency graph is
+        # off, which makes the review fail with "Forbidden".
+        continue-on-error: ${{ !inputs.blocking }}
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          warn-only: ${{ !inputs.blocking }}
+
+      - name: Explain a review that could not run
+        if: steps.review.outcome == 'failure'
+        run: |
+          msg="Dependency review could not run. If the log says Forbidden, turn on the dependency graph under Settings > Code security."
+          echo "::warning title=Dependency review did not run::${msg}"
+          { echo "### Dependency review"; echo; echo "${msg}"; } >> "$GITHUB_STEP_SUMMARY"

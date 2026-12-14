@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Keeps the pinned actions in the shared security workflow current, which
+  # updates the checks in every repository that calls it.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
