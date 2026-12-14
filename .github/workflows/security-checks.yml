@@ -25,3 +25,5 @@ jobs:
       security-events: write
     with:
       codeql-languages: '["actions"]'
+      # Nothing here has package dependencies to review.
+      dependency-review: false

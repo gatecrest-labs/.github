@@ -156,7 +156,19 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+      - name: Review dependency changes
+        id: review
+        # Also lets the check pass while the repository's dependency graph is
+        # off, which makes the review fail with "Forbidden".
+        continue-on-error: ${{ !inputs.blocking }}
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
           warn-only: ${{ !inputs.blocking }}
+
+      - name: Explain a review that could not run
+        if: steps.review.outcome == 'failure'
+        run: |
+          msg="Dependency review could not run. If the log says Forbidden, turn on the dependency graph under Settings > Code security."
+          echo "::warning title=Dependency review did not run::${msg}"
+          { echo "### Dependency review"; echo; echo "${msg}"; } >> "$GITHUB_STEP_SUMMARY"
