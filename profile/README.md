@@ -64,6 +64,12 @@ Check Point Provider-1 and F5 BIG-IP.
 <sub>BIG-IP health dashboard</sub><br/><br/><br/>
 <sub>Coming soon</sub>
 </td>
+<td align="center" valign="top" width="20%">
+<img src="assets/logos/mcpgateway-mark.svg" width="72" alt="mcpGateway" /><br/>
+<b>mcpGateway</b><br/>
+<sub>One read-only MCP server for the suite</sub><br/><br/>
+<a href="https://github.com/gatecrest-labs/mcp-gateway">View repo →</a>
+</td>
 </tr>
 </table>
 
@@ -80,6 +86,7 @@ Check Point Provider-1 and F5 BIG-IP.
 | **4tExecutive** | Read-only executive dashboard that rolls up metrics from the other tools into one view, without giving executives access to the operational tools themselves. |
 | **chkHealth** | Health dashboard for Check Point Provider-1/MDM-managed environments — the 4tHealth concept applied to Check Point instead of Fortinet. |
 | **f5Health** | Read-only health dashboard for F5 BIG-IP: HA and sync, virtual servers, pools, certificate expiry and advisory matches. Private while it's tested against a lab BIG-IP. |
+| **mcpGateway** | One read-only MCP server in front of 4tLog, 4tHealth, 4tHealth+, chkHealth and f5Health, so Claude can ask them all through a single connection. |
 
 4tHealth+ is a newer, more capable sibling to 4tHealth and 4tLog, not a replacement for
 either. 4tExecutive sits a layer above all three, aggregating their data rather than
@@ -95,8 +102,9 @@ f5Health around the BIG-IP iControl REST API.
 
 4tAnalyst, chkHealth and f5Health also ship as Claude Code plugins: read-only tools and
 skills that let Claude answer questions about rule requests, gateways and BIG-IP devices
-without being able to change them. chkHealth, f5Health and 4tLog have demo modes, so they
-can be tried on synthetic data without a lab.
+without being able to change them. mcpGateway brings the apps' own read-only APIs together in
+one MCP server, without holding any device credentials. chkHealth, f5Health, 4tLog and
+mcpGateway have demo modes, so they can be tried on synthetic data without a lab.
 
 <br/>
 
